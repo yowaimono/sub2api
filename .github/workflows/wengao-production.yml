@@ -52,6 +52,9 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/yowaimono/sub2api:$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           git checkout --detach "$sha"
+          version=$(tr -d '\r\n' < backend/cmd/server/VERSION)
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Verify deployment and rollback regression cases
         if: inputs.operation == 'deploy'
         run: docker run --rm --network none --mount "type=bind,source=$PWD/deploy/wengao,target=/src,readonly" postgres:18-alpine bash /src/receive-release-test.sh
@@ -66,14 +69,14 @@ jobs:
           load: true
           tags: ${{ steps.source.outputs.image }}
           build-args: |
-            VERSION=${{ inputs.tag }}
+            VERSION=${{ steps.source.outputs.version }}
             COMMIT=${{ steps.source.outputs.sha }}
             GOPROXY=https://proxy.golang.org,direct
             GOSUMDB=sum.golang.org
           labels: |
             org.opencontainers.image.source=https://github.com/yowaimono/sub2api
             org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
-            org.opencontainers.image.version=${{ inputs.tag }}
+            org.opencontainers.image.version=${{ steps.source.outputs.version }}
           cache-from: type=gha,scope=wengao-production
           cache-to: type=gha,mode=max,scope=wengao-production
       - name: Verify binary and publish immutable image
@@ -81,11 +84,13 @@ jobs:
         env:
           IMAGE: ${{ steps.source.outputs.image }}
           RELEASE_SHA: ${{ steps.source.outputs.sha }}
+          APP_VERSION: ${{ steps.source.outputs.version }}
           GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           docker run --rm --entrypoint /app/sub2api "$IMAGE" -version 2>&1 | tee "$RUNNER_TEMP/sub2api-version.txt"
           grep -F "$RELEASE_SHA" "$RUNNER_TEMP/sub2api-version.txt"
+          grep -Fw "$APP_VERSION" "$RUNNER_TEMP/sub2api-version.txt"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
             echo 'Refusing to overwrite an existing production image tag.' >&2
